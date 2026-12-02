@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from ..availability import get_users, load_busy
+from ..availability import get_users, load_busy, lock_for_booking
 from ..db import get_db
 from ..models import Booking, Room, User
 from ..scheduling import can_book_room, rule_violation
@@ -53,6 +53,7 @@ def create_booking(payload: BookingIn, db: Session = Depends(get_db)):
         )
 
     people = {creator.id, *(a.id for a in attendees)}
+    lock_for_booking(db, room.id, people)
     busy = load_busy(db, room.id, people, payload.start.date())
     problem = busy.conflict(payload.start, payload.end)
     if problem:
