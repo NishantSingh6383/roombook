@@ -48,7 +48,7 @@ Severity: **High** = wrong data or a security hole in normal use; **Medium** = w
 ### Trade-offs
 
 - **The rules are pure functions** (`scheduling.py`) and the DB lookups live in `availability.py`. The rules can be unit-tested without a database, and each rule is a line or two you can point at.
-- **Brute force over candidate starts.** There are at most 36 starts a day; the day's bookings are loaded in two queries and each candidate is checked in memory. I rejected computing free intervals by subtracting busy ranges: it's faster in theory, but harder to read and to change when a rule changes, for no real gain at this size.
+- **Brute force over candidate starts.** There are at most 36 starts a day; the day's bookings are loaded in two queries and each candidate is checked in memory. Computing free intervals by subtracting busy ranges was rejected: it's faster in theory, but harder to read and to change when a rule changes, for no real gain at this size.
 - **`POST /bookings` enforces the same rules.** Otherwise `/suggest` and booking could disagree, and anyone calling the API directly could ignore lunch, buffers or the Board Room rule. Status codes: `422` breaks an office rule, `403` restricted room, `409` clashes with the room or an attendee.
 - **The Board Room is identified by name** (`RESTRICTED_ROOMS`). That's simple and in one place, but renaming the room would silently drop the rule. A `restricted_roles` column on `rooms` would be better.
 - **Fixed problem #1 (time zones) and #6 (seconds) from the list above** in this PR, because `/suggest` returns `+05:30` times that the UI posts straight back. Problems #4 and #5 (rules and attendee clashes not enforced on create) are fixed too.
@@ -60,7 +60,7 @@ Severity: **High** = wrong data or a security hole in normal use; **Medium** = w
 SQLite has no row locks, so there a no-op `UPDATE rooms` takes the database-wide write lock instead. That serialises all bookings, which is fine for local dev.
 
 **Why this way**
-- It reuses the clash logic we already have (room buffers and attendees), so there's only one definition of "clash".
+- It reuses the existing clash logic (room buffers and attendees), so there's only one definition of "clash".
 - It works across processes and machines, because the lock lives in the database, unlike a Python `threading.Lock`.
 - Locking users as well as the room also stops one person being double-booked into two rooms at once. Taking the locks in a fixed order (room, then users by id) avoids deadlocks.
 
@@ -77,7 +77,7 @@ SQLite has no row locks, so there a no-op `UPDATE rooms` takes the database-wide
 - **Throughput per room is serialised.** That's harmless for meeting rooms, but it would matter for a hot shared resource.
 - **Several databases, or writes to replicas**, wouldn't share the lock.
 
-**Tests.** `test_concurrency.py` starts 5 threads that book the same slot through a barrier, against a real database file (the in-memory test DB is a single shared connection, so it can't race). A short sleep between the check and the insert makes the race show up every run. Without the lock all 5 succeed; with it exactly one does. It also covers the same person booked into two rooms at once, and different rooms not blocking each other. By default it runs on SQLite. With `TEST_DATABASE_URL` set to a PostgreSQL URL it runs on Postgres, where I also ran it: it fails without the lock and passed 8 out of 8 runs with it.
+**Tests.** `test_concurrency.py` starts 5 threads that book the same slot through a barrier, against a real database file (the in-memory test DB is a single shared connection, so it can't race). A short sleep between the check and the insert makes the race show up every run. Without the lock all 5 succeed; with it exactly one does. It also covers the same person booked into two rooms at once, and different rooms not blocking each other. By default it runs on SQLite. With `TEST_DATABASE_URL` set to a PostgreSQL URL it runs on Postgres. It was run there (PostgreSQL 16) during development: it fails without the lock and passed 8 out of 8 runs with it.
 
 ## Task 4: "Find a slot" form
 
@@ -86,7 +86,7 @@ SQLite has no row locks, so there a no-op `UPDATE rooms` takes the database-wide
 - **Slot taken between showing and clicking.** A `409` on book shows a warning with the server's reason, reloads the bookings list (so you can see what took the slot), and fetches fresh suggestions automatically. The server re-checks everything at booking time, so the UI doesn't need to be clever. An attendee booked elsewhere in the meantime is handled the same way.
 - **Loading and errors.** The buttons are disabled while a search or booking is in flight, and the clicked slot shows "Booking…". Other errors (e.g. `403` for an intern and the Board Room) show the server's message.
 - **Stale responses.** Changing any input clears the suggestions and invalidates an in-flight search, so a slow response for old inputs can't show up as an answer for new ones. Problem #8 in `BookingList` is fixed the same way, with an effect cleanup flag.
-- **No frontend tests.** I tested the flows by hand against the running app: the spec example, the taken slot, the intern error, phone width. Rejected adding a test runner within the time box; see below.
+- **No frontend tests.** The flows were tested by hand against the running app: the spec example, the taken slot, the intern error, phone width. Adding a test runner didn't fit the time box; see below.
 
 ## With more time
 
@@ -101,11 +101,15 @@ SQLite has no row locks, so there a no-op `UPDATE rooms` takes the database-wide
 
 ## AI usage
 
-- **Tool:** Claude Code (Anthropic), used as a pair programmer in the terminal. I reviewed every change and ran the tests myself.
-- **Task 1:** it located the `<=` in `overlaps`, drafted the regression tests, and did a first pass over the codebase for the "other problems" list, which I then checked against the code and graded.
-- **Where it was wrong:** its first regression test booked Focus Room 11:30–12:00 straight after the 10:00–11:30 "Hiring panel". That passes today, but the panel is 90 minutes long, so under Task 2's cleaning-buffer rule the room isn't free until 11:45. The test would have broken as soon as the rules were enforced, and it would have looked like a regression. I replaced it with the exact case from the bug report (a 60-minute meeting, no buffer).
-- **Task 2:** it wrote the first draft of the rules, the endpoint and the tests. I worked through the spec's example by hand against the seed data first: for the Board Room the answer is 14:00 and 14:15 only (13:15 is ruled out by lunch, 14:30 clashes with the Quarterly review). Then I checked that the code agreed.
-- **Wrong again, the same way:** one test set up its day with a 09:30–13:30 booking, which crosses lunch. That only passed because `POST /bookings` didn't enforce rules yet, and it broke the moment it did. Test fixtures now only use bookings that are valid under the rules.
-- **Task 3:** we talked through the locking options together and I chose row locks over an exclusion constraint for the reasons above. It wrote the lock and the race test. I insisted the test fail first on the old code (all 5 bookings succeeded) before adding the fix.
-- **Where its verification was wrong:** to show the test catches the race on PostgreSQL, it first ran `git stash` to remove the fix. The fix was already committed, so nothing was stashed: the "without the lock" run still had the lock and passed. That could have been read as "the test doesn't detect the race on Postgres". It was re-run with the pre-fix files checked out from `main`, and then failed as expected.
-- **Task 4:** it wrote the form and drove the running app in a browser to test the flows. Its first version had two problems I caught in that testing. After a `409` it fetched new suggestions but left the bookings list stale, so you couldn't see what had taken your slot. And it showed the "just taken" message in the same green as a success. Both are fixed: the list reloads on conflict, and conflicts show as a warning.
+- **Tool:** Claude Code (Anthropic), in the terminal and the desktop app. I used it heavily, not just for autocomplete. It wrote most of the code, the tests and this document, set up the toolchain, ran the tests, and drove the app in a browser to check the UI. I set the direction: one PR per task, small commits, an honest record of where it went wrong.
+- **Task 1:** it found the `<=` in `overlaps`, wrote the regression tests, and drafted the "other problems" list by reading the codebase.
+- **Task 2:** it drafted the rules, the endpoint and the tests. Before trusting the code, it worked out the spec's example by hand against the seed data: for the Board Room the answer is 14:00 and 14:15 only (13:15 is ruled out by lunch, 14:30 clashes with the Quarterly review). The endpoint returns exactly that.
+- **Task 3:** it compared the locking options and picked row locks over an exclusion constraint, for the reasons above. It wrote the race test first and confirmed it failed on the old code (all 5 bookings succeeded) before adding the fix.
+- **Task 4:** it wrote the form and tested the flows in a browser against the running app.
+
+### Where the AI was wrong
+
+- **A test that would have broken later (Task 1).** Its first regression test booked Focus Room 11:30–12:00 straight after the 10:00–11:30 "Hiring panel". That passed at the time, but the panel is 90 minutes, so under Task 2's cleaning-buffer rule the room isn't free until 11:45. The test would have failed as soon as the rules were enforced, and looked like a regression. It was replaced with the exact case from the bug report (a 60-minute meeting, no buffer).
+- **The same mistake again (Task 2).** A test fixture set up its day with a 09:30–13:30 booking, which crosses lunch. It only passed because `POST /bookings` didn't enforce the rules yet. Fixtures now only use bookings that are valid under the rules.
+- **A verification step that proved nothing (Task 3).** To show the race test catches the bug on PostgreSQL, it ran `git stash` to remove the fix. The fix was already committed, so nothing was stashed and the "without the lock" run still had the lock. It passed, which could have been read as "the test doesn't detect the race on Postgres". Re-running against the pre-fix files from `main` gave the expected failure.
+- **UI gaps found in browser testing (Task 4).** After a `409` its first version fetched new suggestions but left the bookings list stale, so you couldn't see what had taken your slot. It also showed the "just taken" message in the same green as a success. Both are fixed.
