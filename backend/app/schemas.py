@@ -51,7 +51,7 @@ class BookingIn(BaseModel):
         """
         if value.tzinfo is not None:
             value = value.astimezone(IST).replace(tzinfo=None)
-        return value.replace(second=0, microsecond=0)
+        return value
 
     @model_validator(mode="after")
     def check_order(self) -> "BookingIn":

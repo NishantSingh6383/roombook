@@ -4,9 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from ..availability import get_users, load_busy
 from ..db import get_db
 from ..models import Booking, Room, User
-from ..scheduling import overlaps
+from ..scheduling import can_book_room, rule_violation
 from ..schemas import BookingIn, BookingOut
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
@@ -36,22 +37,30 @@ def create_booking(payload: BookingIn, db: Session = Depends(get_db)):
     room = db.get(Room, payload.room_id)
     if room is None:
         raise HTTPException(status_code=404, detail="Room not found")
-    if db.get(User, payload.creator_id) is None:
+    creator = db.get(User, payload.creator_id)
+    if creator is None:
         raise HTTPException(status_code=404, detail="Creator not found")
-
-    attendee_ids = set(payload.attendee_ids)
-    attendees = db.scalars(select(User).where(User.id.in_(attendee_ids))).all()
-    if len(attendees) != len(attendee_ids):
+    attendees = get_users(db, payload.attendee_ids)
+    if attendees is None:
         raise HTTPException(status_code=400, detail="Unknown attendee")
 
-    existing = db.scalars(select(Booking).where(Booking.room_id == room.id)).all()
-    for other in existing:
-        if overlaps(other.start, other.end, payload.start, payload.end):
-            raise HTTPException(status_code=409, detail="Room is already booked for that time")
+    problem = rule_violation(payload.start, payload.end)
+    if problem:
+        raise HTTPException(status_code=422, detail=problem)
+    if not can_book_room(creator.role, room.name):
+        raise HTTPException(
+            status_code=403, detail=f"Users with role {creator.role} can't book the {room.name}"
+        )
+
+    people = {creator.id, *(a.id for a in attendees)}
+    busy = load_busy(db, room.id, people, payload.start.date())
+    problem = busy.conflict(payload.start, payload.end)
+    if problem:
+        raise HTTPException(status_code=409, detail=problem)
 
     booking = Booking(
         room_id=room.id,
-        creator_id=payload.creator_id,
+        creator_id=creator.id,
         title=payload.title,
         start=payload.start,
         end=payload.end,
