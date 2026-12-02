@@ -51,6 +51,32 @@ Severity: **High** = wrong data or a security hole in normal use; **Medium** = w
 - **The Board Room is identified by name** (`RESTRICTED_ROOMS`). That's simple and in one place, but renaming the room would silently drop the rule. A `restricted_roles` column on `rooms` would be better.
 - **Fixed problem #1 (time zones) and #6 (seconds) from the list above** in this PR, because `/suggest` returns `+05:30` times that the UI posts straight back. Problems #4 and #5 (rules and attendee clashes not enforced on create) are fixed too.
 
+## Task 3: preventing double booking
+
+**Approach: lock, then check, then insert, in one transaction.** `POST /bookings` takes a row lock on the room (`SELECT ... FOR UPDATE`) before it looks for clashes. It also locks the creator's and attendees' user rows, in id order. A second request for the same room waits at the lock until the first commits. Under PostgreSQL's default READ COMMITTED it then sees the new booking and returns `409`.
+
+SQLite has no row locks, so there a no-op `UPDATE rooms` takes the database-wide write lock instead. That serialises all bookings, which is fine for local dev.
+
+**Why this way**
+- It reuses the clash logic we already have (room buffers and attendees), so there's only one definition of "clash".
+- It works across processes and machines, because the lock lives in the database, unlike a Python `threading.Lock`.
+- Locking users as well as the room also stops one person being double-booked into two rooms at once. Taking the locks in a fixed order (room, then users by id) avoids deadlocks.
+
+**Rejected alternatives**
+- **PostgreSQL exclusion constraint** (`EXCLUDE USING gist (room_id WITH =, tsrange(start, blocked_until) WITH &&)`): this is the most airtight option, because no code path can bypass it. But it's Postgres-only (tests run on SQLite), it needs the buffer stored as a column, and it can't express "no attendee in two places". It's the next step as defence in depth (see "With more time").
+- **SERIALIZABLE isolation with retries**: correct on Postgres, but it needs a retry loop around every booking, and it behaves differently on SQLite.
+- **Unique constraint on `(room_id, start)`**: only catches identical start times, not overlaps.
+- **An in-process lock**: breaks with more than one worker.
+
+**Where it stops working**
+- **Writes that skip this code path.** A script or another service inserting into `bookings` isn't covered. Only a DB constraint protects against that.
+- **Higher isolation levels.** Under REPEATABLE READ or SERIALIZABLE, the waiting transaction gets a serialization error instead of seeing the new row. That would be a `500`, not a `409`.
+- **SQLite under load.** The whole database is locked per booking, and a request that waits longer than the 5 s busy timeout fails with "database is locked" (`500`). It's fine for dev, not for production.
+- **Throughput per room is serialised.** That's harmless for meeting rooms, but it would matter for a hot shared resource.
+- **Several databases, or writes to replicas**, wouldn't share the lock.
+
+**Tests.** `test_concurrency.py` starts 5 threads that book the same slot through a barrier, against a real database file (the in-memory test DB is a single shared connection, so it can't race). A short sleep between the check and the insert makes the race show up every run. Without the lock all 5 succeed; with it exactly one does. It also covers the same person booked into two rooms at once, and different rooms not blocking each other. By default it runs on SQLite. With `TEST_DATABASE_URL` set to a PostgreSQL URL it runs on Postgres, where I also ran it: it fails without the lock and passed 8 out of 8 runs with it.
+
 ## AI usage
 
 - **Tool:** Claude Code (Anthropic), used as a pair programmer in the terminal. I reviewed every change and ran the tests myself.
@@ -58,3 +84,5 @@ Severity: **High** = wrong data or a security hole in normal use; **Medium** = w
 - **Where it was wrong:** its first regression test booked Focus Room 11:30–12:00 straight after the 10:00–11:30 "Hiring panel". That passes today, but the panel is 90 minutes long, so under Task 2's cleaning-buffer rule the room isn't free until 11:45. The test would have broken as soon as the rules were enforced, and it would have looked like a regression. I replaced it with the exact case from the bug report (a 60-minute meeting, no buffer).
 - **Task 2:** it wrote the first draft of the rules, the endpoint and the tests. I worked through the spec's example by hand against the seed data first: for the Board Room the answer is 14:00 and 14:15 only (13:15 is ruled out by lunch, 14:30 clashes with the Quarterly review). Then I checked that the code agreed.
 - **Wrong again, the same way:** one test set up its day with a 09:30–13:30 booking, which crosses lunch. That only passed because `POST /bookings` didn't enforce rules yet, and it broke the moment it did. Test fixtures now only use bookings that are valid under the rules.
+- **Task 3:** we talked through the locking options together and I chose row locks over an exclusion constraint for the reasons above. It wrote the lock and the race test. I insisted the test fail first on the old code (all 5 bookings succeeded) before adding the fix.
+- **Where its verification was wrong:** to show the test catches the race on PostgreSQL, it first ran `git stash` to remove the fix. The fix was already committed, so nothing was stashed: the "without the lock" run still had the lock and passed. That could have been read as "the test doesn't detect the race on Postgres". It was re-run with the pre-fix files checked out from `main`, and then failed as expected.

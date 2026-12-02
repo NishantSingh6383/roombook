@@ -48,6 +48,12 @@ pytest
 
 Tests use an in-memory SQLite database with the same sample data as `app/seed.py`.
 
+`tests/test_concurrency.py` needs a database that several connections can share, so it uses a temporary SQLite file. To run it against PostgreSQL (its tables are dropped and re-created):
+
+```bash
+TEST_DATABASE_URL=postgresql+psycopg://roombook:roombook@localhost:5432/roombook pytest tests/test_concurrency.py
+```
+
 ## Frontend
 
 ```bash
