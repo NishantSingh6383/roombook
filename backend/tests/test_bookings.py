@@ -98,3 +98,24 @@ def test_back_to_back_bookings_are_allowed(client):
         json={**asha, "start": "2026-12-08T09:30:00", "end": "2026-12-08T10:00:00"},
     )
     assert res.status_code == 201
+
+
+def test_times_with_an_offset_are_converted_to_ist(client):
+    res = client.post(
+        "/bookings",
+        json={
+            "room_id": 3,
+            "creator_id": 5,
+            "attendee_ids": [5],
+            "start": "2026-12-10T04:00:00Z",
+            "end": "2026-12-10T04:30:00Z",
+        },
+    )
+    assert res.status_code == 201
+    assert res.json()["start"] == "2026-12-10T09:30:00+05:30"
+    assert res.json()["end"] == "2026-12-10T10:00:00+05:30"
+
+
+def test_bookings_are_returned_with_ist_offset(client):
+    res = client.get("/bookings", params={"date": "2026-12-08", "room_id": 1})
+    assert res.json()[0]["start"] == "2026-12-08T10:00:00+05:30"

@@ -1,7 +1,16 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
+
+from .scheduling import IST
 
 Role = Literal["employee", "manager", "intern"]
 
@@ -36,7 +45,13 @@ class BookingIn(BaseModel):
     @field_validator("start", "end")
     @classmethod
     def normalise_datetime(cls, value: datetime) -> datetime:
-        return value.replace(tzinfo=None, second=0, microsecond=0)
+        """Convert to naive office time (IST), which is how bookings are stored.
+
+        Times without an offset are taken to be IST already.
+        """
+        if value.tzinfo is not None:
+            value = value.astimezone(IST).replace(tzinfo=None)
+        return value.replace(second=0, microsecond=0)
 
     @model_validator(mode="after")
     def check_order(self) -> "BookingIn":
@@ -55,6 +70,10 @@ class BookingOut(BaseModel):
     attendees: list[UserOut]
     start: datetime
     end: datetime
+
+    @field_serializer("start", "end")
+    def with_office_offset(self, value: datetime) -> datetime:
+        return value.replace(tzinfo=IST)
 
 
 class SuggestIn(BaseModel):
