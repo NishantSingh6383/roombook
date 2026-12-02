@@ -28,8 +28,33 @@ Severity: **High** = wrong data or a security hole in normal use; **Medium** = w
 | 14 | `ondelete="CASCADE"` on `booking_attendees` doesn't work on SQLite unless `PRAGMA foreign_keys=ON` is set. | `models.py` / `db.py` | Low |
 | 15 | The `date` query parameter shadows the `date` type inside `list_bookings`. Harmless today but a trap for the next edit. | `routers/bookings.py` | Low |
 
+## Task 2: `POST /rooms/{room_id}/suggest`
+
+### Assumptions
+
+- **The requester attends.** Their calendar is checked along with `attendee_ids`, the same way the seed data treats a booking's creator as its first attendee.
+- **"Busy" means creator or attendee.** A user who created a booking is busy then even if they aren't in its attendee list.
+- **The intern rule applies to whoever books**, not to attendees. An intern can attend a Board Room meeting that a manager booked. An intern requesting the Board Room gets `403` with a reason, not an empty slot list, so the UI can tell them why.
+- **The cleaning buffer blocks the room only.** People can walk straight into their next meeting. It applies to meetings *over* 60 minutes (60 exactly needs none), to existing bookings as well as the suggested one, and it may run past 18:30. Cleaning after hours is fine, so a 90-minute meeting can still end at 18:30.
+- **Lunch uses half-open intervals too**: 12:00–13:00 and 14:00–15:00 don't overlap lunch. A meeting of 30 minutes or less may sit anywhere in 13:00–14:00.
+- **Weekends return `200` with no slots**, not an error. There is no holiday calendar.
+- **Past dates and times aren't filtered.** The seed data is in the future, and a "now" check would need an injectable clock to keep tests stable. Listed under "With more time".
+- **The 3 slots are alternatives, not a schedule**, so they can overlap each other (09:30, 09:45, 10:00).
+- **Times without an offset are IST.** Responses always carry `+05:30`.
+- Room capacity isn't checked against the number of attendees. The spec doesn't ask for it.
+
+### Trade-offs
+
+- **The rules are pure functions** (`scheduling.py`) and the DB lookups live in `availability.py`. The rules can be unit-tested without a database, and each rule is a line or two you can point at.
+- **Brute force over candidate starts.** There are at most 36 starts a day; the day's bookings are loaded in two queries and each candidate is checked in memory. I rejected computing free intervals by subtracting busy ranges: it's faster in theory, but harder to read and to change when a rule changes, for no real gain at this size.
+- **`POST /bookings` enforces the same rules.** Otherwise `/suggest` and booking could disagree, and anyone calling the API directly could ignore lunch, buffers or the Board Room rule. Status codes: `422` breaks an office rule, `403` restricted room, `409` clashes with the room or an attendee.
+- **The Board Room is identified by name** (`RESTRICTED_ROOMS`). That's simple and in one place, but renaming the room would silently drop the rule. A `restricted_roles` column on `rooms` would be better.
+- **Fixed problem #1 (time zones) and #6 (seconds) from the list above** in this PR, because `/suggest` returns `+05:30` times that the UI posts straight back. Problems #4 and #5 (rules and attendee clashes not enforced on create) are fixed too.
+
 ## AI usage
 
 - **Tool:** Claude Code (Anthropic), used as a pair programmer in the terminal. I reviewed every change and ran the tests myself.
 - **Task 1:** it located the `<=` in `overlaps`, drafted the regression tests, and did a first pass over the codebase for the "other problems" list, which I then checked against the code and graded.
 - **Where it was wrong:** its first regression test booked Focus Room 11:30–12:00 straight after the 10:00–11:30 "Hiring panel". That passes today, but the panel is 90 minutes long, so under Task 2's cleaning-buffer rule the room isn't free until 11:45. The test would have broken as soon as the rules were enforced, and it would have looked like a regression. I replaced it with the exact case from the bug report (a 60-minute meeting, no buffer).
+- **Task 2:** it wrote the first draft of the rules, the endpoint and the tests. I worked through the spec's example by hand against the seed data first: for the Board Room the answer is 14:00 and 14:15 only (13:15 is ruled out by lunch, 14:30 clashes with the Quarterly review). Then I checked that the code agreed.
+- **Wrong again, the same way:** one test set up its day with a 09:30–13:30 booking, which crosses lunch. That only passed because `POST /bookings` didn't enforce rules yet, and it broke the moment it did. Test fixtures now only use bookings that are valid under the rules.
