@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -55,3 +55,19 @@ class BookingOut(BaseModel):
     attendees: list[UserOut]
     start: datetime
     end: datetime
+
+
+class SuggestIn(BaseModel):
+    requester_id: int
+    attendee_ids: list[int] = Field(default_factory=list)
+    duration_minutes: int = Field(ge=15, le=240, multiple_of=15)
+    date: date
+
+
+class Slot(BaseModel):
+    start: datetime
+    end: datetime
+
+
+class SuggestOut(BaseModel):
+    slots: list[Slot]
