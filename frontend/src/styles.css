@@ -82,3 +82,64 @@ td {
 .error {
   color: #cf222e;
 }
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.find-slot form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.find-slot label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.9rem;
+}
+
+.find-slot label.checkbox {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.find-slot fieldset {
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  padding: 6px 10px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  font-size: 0.9rem;
+}
+
+.find-slot legend {
+  padding: 0 4px;
+}
+
+.slots {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+
+.slots li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 0;
+  border-top: 1px solid #eaeef2;
+}
+
+.success {
+  color: #1a7f37;
+}
+
+.warning {
+  color: #9a6700;
+}

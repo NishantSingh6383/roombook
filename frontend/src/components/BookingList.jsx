@@ -2,19 +2,24 @@ import { useEffect, useState } from "react";
 import { getBookings } from "../api.js";
 import { formatTime } from "../dates.js";
 
-export default function BookingList({ date }) {
+export default function BookingList({ date, version = 0 }) {
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   useEffect(() => {
+    // A slower response for an earlier date must not overwrite this one.
+    let current = true;
     setLoading(true);
     setError(null);
     getBookings(date)
-      .then(setBookings)
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
-  }, [date]);
+      .then((result) => current && setBookings(result))
+      .catch((err) => current && setError(err.message))
+      .finally(() => current && setLoading(false));
+    return () => {
+      current = false;
+    };
+  }, [date, version]);
 
   return (
     <section className="card">
