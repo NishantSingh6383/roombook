@@ -64,6 +64,8 @@ npm run dev
 
 Open http://localhost:5173. The dev server proxies `/api/*` to the backend on port 8000.
 
+The **Find a slot** form (left column) suggests free slots for a room, a set of attendees, a duration and a date, and books one with a click. To try the "slot was taken" case, show suggestions, book the first one from another tab (or with `curl`), then click **Book** in the first tab.
+
 ## Sample data
 
 `python -m app.seed` loads 6 users, 3 rooms and a few bookings. Most bookings are on **Monday 2026-12-07**, and there are some on the days around it. The frontend opens on that date.

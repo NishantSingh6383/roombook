@@ -28,6 +28,8 @@ Severity: **High** = wrong data or a security hole in normal use; **Medium** = w
 | 14 | `ondelete="CASCADE"` on `booking_attendees` doesn't work on SQLite unless `PRAGMA foreign_keys=ON` is set. | `models.py` / `db.py` | Low |
 | 15 | The `date` query parameter shadows the `date` type inside `list_bookings`. Harmless today but a trap for the next edit. | `routers/bookings.py` | Low |
 
+**Fixed since:** #1, #4, #5 and #6 in Task 2, #2 in Task 3, and #8 in Task 4. The rest are still open.
+
 ## Task 2: `POST /rooms/{room_id}/suggest`
 
 ### Assumptions
@@ -77,6 +79,26 @@ SQLite has no row locks, so there a no-op `UPDATE rooms` takes the database-wide
 
 **Tests.** `test_concurrency.py` starts 5 threads that book the same slot through a barrier, against a real database file (the in-memory test DB is a single shared connection, so it can't race). A short sleep between the check and the insert makes the race show up every run. Without the lock all 5 succeed; with it exactly one does. It also covers the same person booked into two rooms at once, and different rooms not blocking each other. By default it runs on SQLite. With `TEST_DATABASE_URL` set to a PostgreSQL URL it runs on Postgres, where I also ran it: it fails without the lock and passed 8 out of 8 runs with it.
 
+## Task 4: "Find a slot" form
+
+- **One date for the whole page.** The form's date input and the header's date picker share state, so the bookings list always shows the day you're searching. After a booking you can see it appear.
+- **"Booking as" is a dropdown**, because there's no login. The requester always attends, so they're left out of the attendee checkboxes. In a real app it would come from the session.
+- **Slot taken between showing and clicking.** A `409` on book shows a warning with the server's reason, reloads the bookings list (so you can see what took the slot), and fetches fresh suggestions automatically. The server re-checks everything at booking time, so the UI doesn't need to be clever. An attendee booked elsewhere in the meantime is handled the same way.
+- **Loading and errors.** The buttons are disabled while a search or booking is in flight, and the clicked slot shows "Booking…". Other errors (e.g. `403` for an intern and the Board Room) show the server's message.
+- **Stale responses.** Changing any input clears the suggestions and invalidates an in-flight search, so a slow response for old inputs can't show up as an answer for new ones. Problem #8 in `BookingList` is fixed the same way, with an effect cleanup flag.
+- **No frontend tests.** I tested the flows by hand against the running app: the spec example, the taken slot, the intern error, phone width. Rejected adding a test runner within the time box; see below.
+
+## With more time
+
+- **PostgreSQL exclusion constraint** on bookings, as a second line of defence behind the row locks, so no code path can double-book a room.
+- **Frontend tests** (Vitest + React Testing Library) for the `409` flow and stale-response handling.
+- **Don't suggest past slots**: inject a clock so "now" can be fixed in tests.
+- **Authentication**: take the requester from the session instead of the request body.
+- **Alembic migrations**, and a `restricted_roles` column on rooms instead of matching the Board Room by name.
+- Return `503` instead of `500` when SQLite's lock times out. Default `SIMULATED_LATENCY_MS` to 0.
+- Search several days or several rooms at once ("anything free tomorrow afternoon?").
+- CI running `pytest` and `npm run build` on every PR.
+
 ## AI usage
 
 - **Tool:** Claude Code (Anthropic), used as a pair programmer in the terminal. I reviewed every change and ran the tests myself.
@@ -86,3 +108,4 @@ SQLite has no row locks, so there a no-op `UPDATE rooms` takes the database-wide
 - **Wrong again, the same way:** one test set up its day with a 09:30–13:30 booking, which crosses lunch. That only passed because `POST /bookings` didn't enforce rules yet, and it broke the moment it did. Test fixtures now only use bookings that are valid under the rules.
 - **Task 3:** we talked through the locking options together and I chose row locks over an exclusion constraint for the reasons above. It wrote the lock and the race test. I insisted the test fail first on the old code (all 5 bookings succeeded) before adding the fix.
 - **Where its verification was wrong:** to show the test catches the race on PostgreSQL, it first ran `git stash` to remove the fix. The fix was already committed, so nothing was stashed: the "without the lock" run still had the lock and passed. That could have been read as "the test doesn't detect the race on Postgres". It was re-run with the pre-fix files checked out from `main`, and then failed as expected.
+- **Task 4:** it wrote the form and drove the running app in a browser to test the flows. Its first version had two problems I caught in that testing. After a `409` it fetched new suggestions but left the bookings list stale, so you couldn't see what had taken your slot. And it showed the "just taken" message in the same green as a success. Both are fixed: the list reloads on conflict, and conflicts show as a warning.
