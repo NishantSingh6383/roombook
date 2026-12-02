@@ -84,9 +84,12 @@ Open http://localhost:5173. The dev server proxies `/api/*` to the backend on po
 | GET | `/rooms` | |
 | GET | `/rooms/{id}` | |
 | POST | `/rooms` | `{name, capacity}` |
+| POST | `/rooms/{id}/suggest` | `{requester_id, attendee_ids, duration_minutes, date}`; returns the first 3 free slots |
 | GET | `/users` | |
 | GET | `/bookings?date=YYYY-MM-DD&room_id=` | Both filters optional |
-| POST | `/bookings` | `{room_id, creator_id, title, attendee_ids, start, end}`; returns `409` if the room is taken |
+| POST | `/bookings` | `{room_id, creator_id, title, attendee_ids, start, end}`; `403` restricted room, `409` room or attendee already booked, `422` breaks an office rule |
+
+Times without an offset are treated as IST (Asia/Kolkata). Responses include `+05:30`.
 
 ### Examples
 
@@ -99,4 +102,10 @@ curl -s -X POST localhost:8000/bookings \
   -H 'Content-Type: application/json' \
   -d '{"room_id": 3, "creator_id": 2, "title": "Pairing", "attendee_ids": [2],
        "start": "2026-12-07T12:15:00+05:30", "end": "2026-12-07T12:45:00+05:30"}'
+```
+
+```bash
+curl -s -X POST localhost:8000/rooms/2/suggest \
+  -H 'Content-Type: application/json' \
+  -d '{"requester_id": 3, "attendee_ids": [1, 2], "duration_minutes": 45, "date": "2026-12-07"}'
 ```
