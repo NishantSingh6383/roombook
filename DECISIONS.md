@@ -27,3 +27,9 @@ Severity: **High** = wrong data or a security hole in normal use; **Medium** = w
 | 13 | **`python -m app.seed` runs `drop_all` against whatever `DATABASE_URL` is set.** Pointing it at a shared DB wipes it with no prompt. | `seed.py` | Low |
 | 14 | `ondelete="CASCADE"` on `booking_attendees` doesn't work on SQLite unless `PRAGMA foreign_keys=ON` is set. | `models.py` / `db.py` | Low |
 | 15 | The `date` query parameter shadows the `date` type inside `list_bookings`. Harmless today but a trap for the next edit. | `routers/bookings.py` | Low |
+
+## AI usage
+
+- **Tool:** Claude Code (Anthropic), used as a pair programmer in the terminal. I reviewed every change and ran the tests myself.
+- **Task 1:** it located the `<=` in `overlaps`, drafted the regression tests, and did a first pass over the codebase for the "other problems" list, which I then checked against the code and graded.
+- **Where it was wrong:** its first regression test booked Focus Room 11:30–12:00 straight after the 10:00–11:30 "Hiring panel". That passes today, but the panel is 90 minutes long, so under Task 2's cleaning-buffer rule the room isn't free until 11:45. The test would have broken as soon as the rules were enforced, and it would have looked like a regression. I replaced it with the exact case from the bug report (a 60-minute meeting, no buffer).
