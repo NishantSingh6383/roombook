@@ -82,3 +82,19 @@ def test_unknown_attendee(client):
         },
     )
     assert res.status_code == 400
+
+
+def test_back_to_back_bookings_are_allowed(client):
+    # Focus Room has "Interview debrief" 10:00-11:00 on 2026-12-08.
+    asha = {"room_id": 1, "creator_id": 1, "attendee_ids": [1]}
+    res = client.post(
+        "/bookings",
+        json={**asha, "start": "2026-12-08T11:00:00", "end": "2026-12-08T12:00:00"},
+    )
+    assert res.status_code == 201
+
+    res = client.post(
+        "/bookings",
+        json={**asha, "start": "2026-12-08T09:30:00", "end": "2026-12-08T10:00:00"},
+    )
+    assert res.status_code == 201
